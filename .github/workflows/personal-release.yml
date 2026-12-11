@@ -60,10 +60,12 @@ jobs:
           exit 1
         fi
 
-    - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+    # Reads the Gradle cache the Tests workflow writes on pushes to main (dependencies,
+    # build cache), and never writes one: a tag's cache is useless to later runs. Pull
+    # requests can't write to main's cache scope, so only main's own builds feed a release.
+    - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2 # zizmor: ignore[cache-poisoning] -- read-only, fed only by main
       with:
-        # A signed release is built from source alone, never from a cache other runs wrote.
-        cache-disabled: true
+        cache-read-only: true
 
     - name: Build F-Droid release APK
       run: ./gradlew :app:assembleFdroidRelease
