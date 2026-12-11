@@ -12,10 +12,12 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -145,6 +147,45 @@ class FolderBackupRunnerTest {
         assertEquals(FolderBackupRunner.Result.Success(skippedReceipts = 0), nightly.await())
         assertEquals(FolderBackupRunner.Result.Success(skippedReceipts = 0), enable.await())
         assertEquals("plain first, then encrypted: the folder ends encrypted", listOf(false, true), writes)
+    }
+
+    @Test
+    fun `encryption changes queued behind a backup apply in the order they were made`() = runBlocking {
+        var saved: String? = null
+        coEvery { passphrase.load() } answers { saved?.toCharArray() }
+        coEvery { passphrase.save(any()) } answers { saved = String(firstArg<CharArray>()) }
+        coEvery { passphrase.clear() } answers { saved = null }
+        var exporting = CompletableDeferred<Unit>()
+        var release = CompletableDeferred<Unit>()
+        coEvery { exporter.exportBackup(any(), any(), any()) } coAnswers {
+            exporting.complete(Unit)
+            release.await()
+            ExportResult.Success(File(temp.root, "export.pennywisebackup").apply { writeText("{}") })
+        }
+
+        // The race is between thread hops, so one try may pass by luck: run it many times, both orders.
+        repeat(1000) { attempt ->
+            val offLast = attempt % 2 == 0
+            saved = null
+            exporting = CompletableDeferred()
+            release = CompletableDeferred()
+            val backup = async(Dispatchers.Default) { runner.run(treeUri) }
+            exporting.await()
+
+            // Settings makes both calls from one thread, as on Main.immediate: each runs until it waits.
+            val first = launch(start = CoroutineStart.UNDISPATCHED) {
+                if (offLast) runner.saveEncryption(storedPassphrase.toCharArray()) else runner.clearEncryption()
+            }
+            val second = launch(start = CoroutineStart.UNDISPATCHED) {
+                if (offLast) runner.clearEncryption() else runner.saveEncryption(storedPassphrase.toCharArray())
+            }
+            release.complete(Unit)
+            backup.await()
+            first.join()
+            second.join()
+
+            assertEquals("attempt $attempt: the last change wins", if (offLast) null else storedPassphrase, saved)
+        }
     }
 
     @Test
