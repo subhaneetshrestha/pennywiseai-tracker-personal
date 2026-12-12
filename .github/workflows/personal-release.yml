@@ -90,7 +90,7 @@ jobs:
         "$build_tools/zipalign" -f -p 4 "$unsigned" "$aligned"
         "$build_tools/apksigner" sign --ks "$keystore" --ks-key-alias pennywise \
           --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
-          --out "$signed" "$aligned"
+          --v4-signing-enabled false --out "$signed" "$aligned"
         "$build_tools/apksigner" verify --print-certs "$signed" | grep -E 'DN:|SHA-256 digest'
         (cd dist && sha256sum "pennywise-${TAG}.apk" > "pennywise-${TAG}.apk.sha256")
 
